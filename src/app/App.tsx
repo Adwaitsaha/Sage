@@ -173,7 +173,8 @@ interface FormState {
   // Additional income (from Q2)
   cryptoChecked: boolean;
   freelanceChecked: boolean;
-  investmentsChecked: boolean;
+  investmentsChecked: boolean; // "Stocks" in UI
+  rentalChecked: boolean;
   // Life events (from Q3)
   boughtHome: boolean;
   gotMarried: boolean;
@@ -185,6 +186,9 @@ interface FormState {
   w2Status: "empty" | "uploaded" | "verified";
   b1099Status: "empty" | "uploaded" | "verified";
   nec1099Status: "empty" | "uploaded" | "verified";
+  // Flow completion flags (for confidence score)
+  q3Answered: boolean;
+  inconsistencyResolved: boolean; // true after q3_status_fix is answered (any option)
 }
 
 interface FormVisibility {
@@ -620,6 +624,16 @@ interface ChatMessage {
   uploadButtonLabel?: string;
   uploadDropText?: string;
   uploadReadingText?: string;
+  uploadFooterLink?: string; // small text link below upload zone (e.g. "I don't have my W-2 yet")
+  extractionChecklist?: Array<{ label: string; value: string; oldValue?: string; unchanged?: boolean }>; // verified rows rendered inside bubble
+  radioOptions?: string[]; // radio button list rendered inside bubble (single-select, like chips)
+  radioTooltips?: Record<string, string>; // optional [?] tooltip text keyed by option label
+  checkboxOptions?: string[]; // multi-select checkbox card list rendered inside bubble
+  // Inline [?] help — splits bubble text into before/term/after segments
+  beforeHelp?: string;
+  helpTerm?: string;
+  helpText?: string;
+  afterHelp?: string;
 }
 
 // ─── Bubble ────────────────────────────────────────────────────────────────────
@@ -633,6 +647,7 @@ function Bubble({
   onMultiDone,
   onActionButton,
   onUploadVerified,
+  onFooterLink,
   nlHighlightedChips,
 }: {
   msg: ChatMessage;
@@ -643,10 +658,13 @@ function Bubble({
   onMultiDone?: () => void;
   onActionButton?: () => void;
   onUploadVerified?: () => void;
+  onFooterLink?: () => void;
   nlHighlightedChips?: string[]; // chips currently pulsing from NL detection
 }) {
   const isUser = msg.from === "user";
   const isDone = !!chipSelected || (msg.multiSelect && !!multiSelected && multiSelected.length === 0 && chipSelected !== undefined);
+  const [openTooltip, setOpenTooltip] = useState<string | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: isUser ? "flex-end" : "flex-start", gap: 6 }}>
@@ -661,7 +679,54 @@ function Bubble({
         color: isUser ? "#FFFFFF" : "#1A1A1A",
         fontSize: 15, fontFamily: "Inter, sans-serif", lineHeight: 1.55,
       }}>
-        {msg.text}
+        {msg.beforeHelp !== undefined ? (
+          <span>
+            {msg.beforeHelp}
+            <span style={{ fontWeight: 600 }}>{msg.helpTerm}</span>
+            <button
+              onClick={() => setHelpOpen((o) => !o)}
+              style={{
+                display: "inline-flex", alignItems: "center", justifyContent: "center",
+                width: 16, height: 16, borderRadius: "50%", border: "1px solid #AAAAAA",
+                background: helpOpen ? "#E8E8E4" : "transparent", color: "#666666",
+                fontSize: 10, fontWeight: 700, cursor: "pointer", verticalAlign: "middle",
+                fontFamily: "Inter, sans-serif", padding: 0, lineHeight: 1, margin: "0 2px",
+              }}
+            >?</button>
+            {msg.afterHelp}
+          </span>
+        ) : msg.text}
+        {msg.extractionChecklist && (
+          <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 6 }}>
+            {msg.extractionChecklist.map((row) => {
+              const checkColor = row.unchanged ? "#BBBBBB" : "#4A7C59";
+              return (
+                <div key={row.label} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <svg width="14" height="12" viewBox="0 0 14 12" fill="none" style={{ flexShrink: 0 }}>
+                    <path d="M1.5 6L5.5 10L12.5 1.5" stroke={checkColor} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span style={{ fontSize: 14, color: "#1A1A1A", fontFamily: "Inter, sans-serif" }}>
+                    <span style={{ fontWeight: 600 }}>{row.label}</span>
+                    {" — "}
+                    {row.unchanged ? (
+                      <span style={{ color: "#888888", fontWeight: 400 }}>{row.value || "unchanged"}</span>
+                    ) : row.oldValue !== undefined ? (
+                      <>
+                        <span style={{ fontWeight: 700 }}>{row.value}</span>
+                        <span style={{ color: "#888888", fontWeight: 400 }}>{" (was " + row.oldValue + ")"}</span>
+                      </>
+                    ) : (
+                      <span style={{ fontWeight: 700 }}>{row.value}</span>
+                    )}
+                  </span>
+                </div>
+              );
+            })}
+            <div style={{ marginTop: 6, fontSize: 14, color: "#1A1A1A", fontFamily: "Inter, sans-serif" }}>
+              Does that look right?
+            </div>
+          </div>
+        )}
         {msg.uploadFilename && (
           <div style={{ marginTop: 12 }}>
             <UploadZone
@@ -671,6 +736,77 @@ function Bubble({
               readingText={msg.uploadReadingText}
               onVerified={() => onUploadVerified?.()}
             />
+            {msg.uploadFooterLink && (
+              <button
+                onClick={onFooterLink}
+                style={{
+                  display: "block", marginTop: 8, background: "none", border: "none",
+                  fontSize: 12, color: "#9B9B9B", cursor: "pointer", textDecoration: "underline",
+                  fontFamily: "Inter, sans-serif", padding: 0,
+                }}
+              >
+                {msg.uploadFooterLink}
+              </button>
+            )}
+          </div>
+        )}
+        {/* Radio options — rendered inside bubble, only when not yet selected */}
+        {msg.radioOptions && !chipSelected && (
+          <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 2 }}>
+            {msg.radioOptions.map((opt) => {
+              const hasTooltip = !!msg.radioTooltips?.[opt];
+              const tooltipOpen = openTooltip === opt;
+              return (
+                <div key={opt}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", cursor: "pointer" }}
+                    onClick={() => onChipClick?.(opt)}>
+                    {/* Radio circle */}
+                    <div style={{
+                      width: 16, height: 16, borderRadius: "50%", border: "1.5px solid #C0C0C0",
+                      flexShrink: 0, background: "#FFFFFF",
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                    }} />
+                    <span style={{ fontSize: 15, color: "#1A1A1A", fontFamily: "Inter, sans-serif", flex: 1 }}>{opt}</span>
+                    {hasTooltip && (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setOpenTooltip(tooltipOpen ? null : opt); }}
+                        style={{
+                          width: 16, height: 16, borderRadius: "50%", border: "1px solid #CCCCCC",
+                          background: tooltipOpen ? "#F0F0EC" : "#FFFFFF", color: "#666666",
+                          fontSize: 11, fontWeight: 600, cursor: "pointer", flexShrink: 0,
+                          display: "flex", alignItems: "center", justifyContent: "center",
+                          fontFamily: "Inter, sans-serif", padding: 0, lineHeight: 1,
+                        }}
+                      >
+                        ?
+                      </button>
+                    )}
+                  </div>
+                  {tooltipOpen && msg.radioTooltips?.[opt] && (
+                    <div style={{
+                      marginLeft: 24, marginBottom: 4, padding: "10px 12px",
+                      background: "#F7F7F5", border: "1px solid #E8E8E4", borderRadius: 8,
+                      fontSize: 13, color: "#4A4A4A", fontFamily: "Inter, sans-serif", lineHeight: 1.5,
+                    }}>
+                      {msg.radioTooltips[opt]}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {/* Radio selected state — inside bubble, after selection */}
+        {msg.radioOptions && chipSelected && (
+          <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{
+              width: 16, height: 16, borderRadius: "50%", border: "none",
+              background: "#5C7A6A", flexShrink: 0,
+              display: "flex", alignItems: "center", justifyContent: "center",
+            }}>
+              <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#FFFFFF" }} />
+            </div>
+            <span style={{ fontSize: 15, color: "#1A1A1A", fontFamily: "Inter, sans-serif", fontWeight: 500 }}>{chipSelected}</span>
           </div>
         )}
       </div>
@@ -770,6 +906,104 @@ function Bubble({
           {msg.actionButton}
         </button>
       )}
+
+      {/* Checkbox card list — multi-select, rendered outside the bubble */}
+      {msg.checkboxOptions && !chipSelected && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6, width: "82%" }}>
+          {msg.checkboxOptions.map((opt) => {
+            const checked = multiSelected?.includes(opt) ?? false;
+            const isPulsing = nlHighlightedChips?.includes(opt);
+            const hasTooltip = !!msg.radioTooltips?.[opt];
+            const tooltipOpen = openTooltip === opt;
+            return (
+              <div key={opt}>
+                <div
+                  onClick={() => onMultiToggle?.(opt)}
+                  style={{
+                    display: "flex", alignItems: "center", gap: 10,
+                    padding: "10px 12px", border: "1px solid #E8E8E4", borderRadius: 8,
+                    background: checked ? "#EAF0ED" : "#FFFFFF", cursor: "pointer",
+                    transition: "background 0.15s",
+                    animation: isPulsing ? "nl-checkbox-pulse 0.8s ease-in-out" : undefined,
+                  }}
+                  onMouseEnter={(e) => { if (!checked) e.currentTarget.style.background = "#F7F7F7"; }}
+                  onMouseLeave={(e) => { if (!checked) e.currentTarget.style.background = "#FFFFFF"; else e.currentTarget.style.background = "#EAF0ED"; }}
+                >
+                  <div style={{
+                    width: 16, height: 16, borderRadius: 4, flexShrink: 0, border: checked ? "none" : "1.5px solid #CCCCCC",
+                    background: checked ? "#5C7A6A" : "transparent",
+                    display: "flex", alignItems: "center", justifyContent: "center", transition: "all 0.15s",
+                  }}>
+                    {checked && (
+                      <svg width="10" height="8" viewBox="0 0 10 8" fill="none">
+                        <path d="M1 4L3.5 6.5L9 1" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    )}
+                  </div>
+                  <span style={{ fontSize: 14, color: "#1A1A1A", fontFamily: "Inter, sans-serif", flex: 1 }}>{opt}</span>
+                  {hasTooltip && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setOpenTooltip(tooltipOpen ? null : opt); }}
+                      style={{
+                        width: 16, height: 16, borderRadius: "50%", border: "1px solid #CCCCCC",
+                        background: tooltipOpen ? "#F0F0EC" : "#FFFFFF", color: "#666666",
+                        fontSize: 11, fontWeight: 600, cursor: "pointer", flexShrink: 0,
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                        fontFamily: "Inter, sans-serif", padding: 0, lineHeight: 1,
+                      }}
+                    >?</button>
+                  )}
+                </div>
+                {tooltipOpen && msg.radioTooltips?.[opt] && (
+                  <div style={{
+                    marginTop: 4, padding: "10px 12px", background: "#F7F7F5",
+                    border: "1px solid #E8E8E4", borderRadius: 8,
+                    fontSize: 13, color: "#4A4A4A", fontFamily: "Inter, sans-serif", lineHeight: 1.5,
+                  }}>
+                    {msg.radioTooltips[opt]}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {(multiSelected?.length ?? 0) > 0 && (
+            <button
+              onClick={onMultiDone}
+              style={{
+                alignSelf: "flex-start", marginTop: 2, padding: "8px 20px", borderRadius: 8,
+                background: "#5C7A6A", color: "#FFFFFF", border: "none",
+                fontSize: 14, fontWeight: 500, cursor: "pointer", fontFamily: "Inter, sans-serif",
+                transition: "opacity 0.15s",
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.opacity = "0.88")}
+              onMouseLeave={(e) => (e.currentTarget.style.opacity = "1")}
+            >
+              Continue
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Checkbox cards: show summary after done */}
+      {msg.checkboxOptions && chipSelected && (
+        <div style={{ marginTop: 6 }}>
+          <span style={{ padding: "6px 14px", borderRadius: 999, background: "#5C7A6A", color: "#FFFFFF", fontSize: 14, fontFamily: "Inter, sans-serif" }}>
+            {chipSelected}
+          </span>
+        </div>
+      )}
+
+      {/* Inline [?] help panel — expands below bubble when helpOpen */}
+      {helpOpen && msg.helpText && (
+        <div style={{
+          marginTop: 6, padding: "10px 14px", background: "#F7F7F5",
+          border: "1px solid #E8E8E4", borderRadius: 8,
+          fontSize: 13, color: "#4A4A4A", fontFamily: "Inter, sans-serif", lineHeight: 1.55,
+          maxWidth: "82%",
+        }}>
+          {msg.helpText}
+        </div>
+      )}
     </div>
   );
 }
@@ -792,8 +1026,9 @@ function AgentScreen({
     chips: ["Same as last year", "Some things changed"],
   }] : [{
     id: "s1", from: "sage",
-    text: "Hi, I'm Sage. I'll get your taxes handled — no forms to fill out yourself. First, I'll need your W2 from your employer. You should have received it by email or mail in January. Do you have it handy?",
-    chips: ["Yes, I have it", "I need to find it"],
+    text: "Hi, I'm Sage. I'll build your tax profile in about 2 minutes. Upload your W-2 to get started.",
+    uploadFilename: "W2_2025.pdf",
+    uploadFooterLink: "I don't have my W-2 yet",
   }];
 
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
@@ -833,30 +1068,46 @@ function AgentScreen({
 
   // ── Step helpers ─────────────────────────────────────────────────────────
 
-  const sendQ1 = (delayMs = 800) => {
+  const sendQ1 = (delayMs = 1800) => {
+    // Inference message appears first, then Q1 follows 1s later
     addSageMessage({
       from: "sage",
-      text: "One thing your W2 doesn't tell me — are you filing as single, or do you have a spouse or dependents?",
-      chips: ["Single", "Married filing jointly", "Head of household", "Not sure"],
+      text: "Based on your W-2, it looks like you have one employer and no indicators of self-employment. I still need a few details that tax documents can't tell me.",
+      id: "s3_inference",
+    }, delayMs - 1000);
+    addSageMessage({
+      from: "sage",
+      text: "Which best describes you?",
+      radioOptions: ["Single", "Married filing jointly", "Married filing separately", "Head of household"],
+      radioTooltips: {
+        "Married filing jointly": "Filing jointly means you and your spouse combine your income on one tax return. It typically results in a lower tax rate than filing separately and is the most common choice for married couples.",
+        "Married filing separately": "Filing separately means you and your spouse each file your own return. This is less common and usually results in a higher combined tax bill, but may make sense in specific situations.",
+        "Head of household": "Head of household applies if you are unmarried and paid more than half the cost of keeping up a home for a qualifying person, like a child or dependent.",
+      },
       id: "q1_filing",
     }, delayMs);
   };
 
   const sendQ2 = (delayMs = 800) => {
     setProgress(70);
+    setMultiSelections((prev) => ({ ...prev, q2_income: [] }));
     addSageMessage({
       from: "sage",
-      text: "Any other income this year outside your job — crypto, investments, or freelance work?",
-      chips: ["Crypto", "Investments", "Freelance", "Multiple", "None of these"],
+      text: "Did any of these apply to you this year?",
+      checkboxOptions: ["Stocks", "Crypto", "Freelance work", "Rental income", "None of these"],
       id: "q2_income",
     }, delayMs);
   };
 
   const sendQ3 = (delayMs = 800) => {
+    setMultiSelections((prev) => ({ ...prev, q3_events: [] }));
     addSageMessage({
       from: "sage",
-      text: "Last one — any big financial changes this year? Buying a home, paying student loan interest, or making charitable donations?",
-      chips: ["Bought a home", "Got married", "Had a child", "Student loan interest", "Charitable donations", "Multiple", "None"],
+      text: "Did any of these happen this year?",
+      checkboxOptions: ["Bought a home", "Got married", "Had a child", "Paid student loan interest", "Made charitable donations", "None of these"],
+      radioTooltips: {
+        "Paid student loan interest": "If you paid interest on a qualified student loan, you may be able to deduct up to $2,500 from your taxable income. You should receive a 1098-E form from your loan servicer showing how much interest you paid.",
+      },
       id: "q3_events",
     }, delayMs);
   };
@@ -872,10 +1123,41 @@ function AgentScreen({
     }, delayMs);
   };
 
+  const sendInconsistencyCheck = (delayMs = 800) => {
+    addSageMessage({
+      from: "sage",
+      text: "One thing I noticed — you mentioned you got married, but you selected Single as your filing status. Would you like to update that?",
+      radioOptions: ["Married filing jointly", "Married filing separately", "Keep as Single"],
+      radioTooltips: {
+        "Married filing jointly": "Filing jointly means you and your spouse combine your income on one tax return. It typically results in a lower tax rate than filing separately and is the most common choice for married couples.",
+        "Married filing separately": "Filing separately means you and your spouse each file your own return. This is less common and usually results in a higher combined tax bill, but may make sense in specific situations.",
+      },
+      id: "q3_status_fix",
+    }, delayMs);
+  };
+
+  // Checks for married/single inconsistency before showing final message
+  const checkInconsistencyAndFinalize = (delayMs = 800) => {
+    setForm((f) => {
+      if (f.gotMarried && f.filingStatus === "Single") {
+        sendInconsistencyCheck(delayMs);
+        return { ...f, q3Answered: true };
+      } else {
+        sendFinal(delayMs);
+        // No inconsistency to resolve — mark as resolved so confidence score is correct
+        return { ...f, q3Answered: true, inconsistencyResolved: true };
+      }
+    });
+  };
+
   const send1099BRequest = (delayMs = 800) => {
     addSageMessage({
       from: "sage",
-      text: "Got it — I'll need your 1099-B for that. It should have come from your exchange or brokerage. Do you have it handy?",
+      text: "",
+      beforeHelp: "I'll need your ",
+      helpTerm: "1099-B",
+      helpText: "A 1099-B is a tax form from your crypto exchange or brokerage that reports your gains and losses from selling assets like Bitcoin or stocks. You can usually download it directly from your exchange account.",
+      afterHelp: " for that activity. It should have come from your exchange or brokerage. Do you have it handy?",
       chips: ["Yes, I have it", "I don't have it yet"],
       id: "1099b_request",
     }, delayMs);
@@ -917,10 +1199,22 @@ function AgentScreen({
   const showUploadZone = (delayMs = 600) => {
     addSageMessage({
       from: "sage",
-      text: "Great! Upload it below.",
+      text: "Great — upload it below.",
       uploadFilename: "W2_2025.pdf",
       id: "s2_upload",
     }, delayMs);
+  };
+
+  const handleFooterLink = () => {
+    // "I don't have my W-2 yet" clicked on s1
+    const userMsg: ChatMessage = { id: `u_${Date.now()}`, from: "user", text: "I don't have my W-2 yet" };
+    setMessages((prev) => [...prev, userMsg]);
+    addSageMessage({
+      from: "sage",
+      text: "No problem — your employer was required to send it by January 31. Check your email (search 'W-2') or your company's HR portal. Come back when you have it.",
+      chips: ["I have it now"],
+      id: "s1_notready",
+    }, 600);
   };
 
   const showReturningW2Upload = (delayMs = 600) => {
@@ -944,24 +1238,54 @@ function AgentScreen({
     }, delayMs);
   };
 
-  // Checks current form state and routes to 1099-B request or final "Review & confirm"
-  const sendReturningConfirmation = (delayMs = 800) => {
+  // Sends filing status radio for married path (returning user only)
+  const sendReturningMarriedStep = (delayMs = 800) => {
+    addSageMessage({
+      from: "sage",
+      text: "One more thing — since you got married, which best describes your filing situation?",
+      radioOptions: ["Married filing jointly", "Married filing separately"],
+      radioTooltips: {
+        "Married filing jointly": "Filing jointly means you and your spouse combine your income on one tax return. It typically results in a lower tax rate than filing separately and is the most common choice for married couples.",
+        "Married filing separately": "Filing separately means you and your spouse each file your own return. This is less common and usually results in a higher combined tax bill, but may make sense in specific situations.",
+      },
+      id: "returning_filing_status",
+    }, delayMs);
+  };
+
+  // Sends "Review & confirm" or, if gotMarried and not yet resolved, the filing status radio first
+  const sendReturningFinal = (delayMs = 800) => {
     setForm((f) => {
-      if (f.cryptoChecked) {
-        addSageMessage({
-          from: "sage",
-          text: "I'll also need your 1099-B for the crypto activity. Do you have it?",
-          chips: ["Yes, I have it", "I don't have it yet"],
-          id: "returning_1099b_request",
-        }, delayMs);
+      if (f.gotMarried && !f.inconsistencyResolved) {
+        sendReturningMarriedStep(delayMs);
       } else {
-        setProgress(97);
+        setProgress(98);
         addSageMessage({
           from: "sage",
           text: "All set James. Here's your updated profile — everything from last year carried forward with this year's new numbers. Take a quick look and I'll pass it to the Tax Prep Agent.",
           actionButton: "Review & confirm",
           id: "returning_final",
         }, delayMs);
+      }
+      return f;
+    });
+  };
+
+  // Checks current form state and routes to 1099-B request or final step
+  const sendReturningConfirmation = (delayMs = 800) => {
+    setForm((f) => {
+      if (f.cryptoChecked || f.investmentsChecked) {
+        addSageMessage({
+          from: "sage",
+          text: "",
+          beforeHelp: "I'll also need your ",
+          helpTerm: "1099-B",
+          helpText: "A 1099-B is a tax form from your crypto exchange or brokerage that reports your gains and losses from selling assets like Bitcoin or stocks. You can usually download it directly from your exchange account.",
+          afterHelp: " for that activity. Do you have it?",
+          chips: ["Yes, I have it", "I don't have it yet"],
+          id: "returning_1099b_request",
+        }, delayMs);
+      } else {
+        sendReturningFinal(delayMs);
       }
       return f;
     });
@@ -974,21 +1298,8 @@ function AgentScreen({
     const userMsg: ChatMessage = { id: `u_${Date.now()}`, from: "user", text: chip };
     setMessages((prev) => [...prev, userMsg]);
 
-    // W2 gate
-    if (messageId === "s1") {
-      if (chip === "I need to find it") {
-        addSageMessage({
-          from: "sage",
-          text: "No problem — your W2 should have been emailed or mailed by your employer by end of January. Come back when you have it.",
-          chips: ["I have it now"],
-          id: "s1_notready",
-        });
-      } else {
-        showUploadZone();
-      }
-    }
-
-    else if (messageId === "s1_notready") {
+    // "I have it now" after not-ready explanation
+    if (messageId === "s1_notready") {
       showUploadZone();
     }
 
@@ -999,54 +1310,13 @@ function AgentScreen({
         showReturningW2Upload();
       } else {
         // "Some things changed"
+        setMultiSelections((prev) => ({ ...prev, r_delta: [] }));
         addSageMessage({
           from: "sage",
-          text: "What changed?",
-          chips: ["New employer", "New income — crypto or investments", "Got married", "Bought a home", "Had a child", "Multiple things"],
+          text: "What changed this year?",
+          checkboxOptions: ["New employer", "New income — crypto or investments", "Freelance work", "Rental income", "Got married", "Bought a home", "Had a child", "None of these"],
           id: "r_delta",
         });
-      }
-    }
-
-    else if (messageId === "r_delta") {
-      if (chip === "Multiple things") {
-        // Show multi-select — flags only set for chips the user actually picks
-        addSageMessage({
-          from: "sage",
-          text: "Select everything that applies:",
-          chips: ["New employer", "New income — crypto or investments", "Got married", "Bought a home", "Had a child"],
-          multiSelect: true,
-          doneLabel: "Done",
-          id: "r_delta_multi",
-        });
-        setMultiSelections((prev) => ({ ...prev, r_delta_multi: [] }));
-      } else {
-        // Single chip — apply only its flag, then proceed to W2 upload
-        if (chip === "New employer") {
-          setReturningChangedEmployer(true);
-        } else if (chip === "Got married") {
-          setForm((f) => ({ ...f, filingStatus: "Married Filing Jointly", filingStatusPending: true }));
-        } else if (chip === "New income — crypto or investments") {
-          setForm((f) => ({ ...f, cryptoChecked: true }));
-        } else if (chip === "Bought a home") {
-          setForm((f) => ({ ...f, boughtHome: true }));
-        } else if (chip === "Had a child") {
-          setForm((f) => ({ ...f, hadChild: true }));
-        }
-        // "New employer": no form flag (form updates on W2 extraction)
-        const ackMap: Record<string, string> = {
-          "New employer": "Got it — I'll update your employer info from the new W2.",
-          "New income — crypto or investments": "Got it — I've flagged a 1099-B as pending.",
-          "Got married": "Got it — I've flagged your filing status to confirm.",
-          "Bought a home": "Got it — noted.",
-          "Had a child": "Got it — I've noted a new dependent.",
-        };
-        addSageMessage({
-          from: "sage",
-          text: ackMap[chip] ?? "Got it.",
-          id: `r_ack_${Date.now()}`,
-        });
-        showReturningW2Upload(1200);
       }
     }
 
@@ -1097,74 +1367,17 @@ function AgentScreen({
       }
     }
 
-    // Q1 — Filing Status
+    // Q1 — Filing Status (radio options, handled via onChipClick like chips)
     else if (messageId === "q1_filing") {
-      if (chip === "Not sure") {
-        addSageMessage({
-          from: "sage",
-          text: "Are you currently married?",
-          chips: ["Yes", "No"],
-          id: "q1_married_check",
-        });
-      } else {
-        const statusMap: Record<string, string> = {
-          "Single": "Single",
-          "Married filing jointly": "Married Filing Jointly",
-          "Head of household": "Head of Household",
-        };
-        setForm((f) => ({ ...f, filingStatus: statusMap[chip] ?? chip }));
-        sendQ2();
-      }
-    }
-
-    else if (messageId === "q1_married_check") {
-      if (chip === "No") {
-        setForm((f) => ({ ...f, filingStatus: "Single" }));
-        sendQ2();
-      } else {
-        // "Yes"
-        addSageMessage({
-          from: "sage",
-          text: "Got it — are you filing together or separately?",
-          chips: ["Filing together", "Filing separately"],
-          id: "q1_married_how",
-        });
-      }
-    }
-
-    else if (messageId === "q1_married_how") {
-      const status = chip === "Filing together" ? "Married Filing Jointly" : "Married Filing Separately";
-      setForm((f) => ({ ...f, filingStatus: status }));
+      const statusMap: Record<string, string> = {
+        "Single": "Single",
+        "Married filing jointly": "Married Filing Jointly",
+        "Married filing separately": "Married Filing Separately",
+        "Head of household": "Head of Household",
+      };
+      setForm((f) => ({ ...f, filingStatus: statusMap[chip] ?? chip }));
+      setProgress(70);
       sendQ2();
-    }
-
-    // Q2 — Additional income
-    else if (messageId === "q2_income") {
-      if (chip === "Multiple") {
-        addSageMessage({
-          from: "sage",
-          text: "Select all that apply:",
-          chips: ["Crypto", "Investments", "Freelance"],
-          multiSelect: true,
-          doneLabel: "Done",
-          id: "q2_multi",
-        });
-        setMultiSelections((prev) => ({ ...prev, q2_multi: [] }));
-      } else if (chip === "None of these") {
-        setProgress(82);
-        sendQ3();
-      } else {
-        setProgress(82);
-        if (chip === "Crypto") setForm((f) => ({ ...f, cryptoChecked: true }));
-        if (chip === "Investments") setForm((f) => ({ ...f, investmentsChecked: true }));
-        if (chip === "Freelance") setForm((f) => ({ ...f, freelanceChecked: true }));
-        // Route to doc request instead of Q3 directly
-        if (chip === "Freelance") {
-          sendNECRequest();
-        } else {
-          send1099BRequest();
-        }
-      }
     }
 
     // 1099-B doc request
@@ -1203,26 +1416,33 @@ function AgentScreen({
       show1099NECUpload();
     }
 
-    // Q3 — Life events
-    else if (messageId === "q3_events") {
-      if (chip === "Multiple") {
-        addSageMessage({
-          from: "sage",
-          text: "Select all that apply:",
-          chips: ["Bought a home", "Got married", "Had a child", "Student loan interest", "Charitable donations"],
-          multiSelect: true,
-          doneLabel: "That's everything",
-          id: "q3_multi",
-        });
-        setMultiSelections((prev) => ({ ...prev, q3_multi: [] }));
-      } else if (chip === "None") {
+    // Returning user — filing status confirmed after "Got married" delta path
+    else if (messageId === "returning_filing_status") {
+      const statusMap: Record<string, string> = {
+        "Married filing jointly": "Married Filing Jointly",
+        "Married filing separately": "Married Filing Separately",
+      };
+      setForm((f) => ({ ...f, filingStatus: statusMap[chip] ?? chip, filingStatusPending: false, inconsistencyResolved: true }));
+      setProgress(98);
+      addSageMessage({
+        from: "sage",
+        text: "All set James. Here's your updated profile — everything from last year carried forward with this year's new numbers. Take a quick look and I'll pass it to the Tax Prep Agent.",
+        actionButton: "Review & confirm",
+        id: "returning_final",
+      });
+    }
+
+    // Q3 inconsistency fix — married/single mismatch resolved via radio
+    else if (messageId === "q3_status_fix") {
+      if (chip === "Keep as Single") {
+        setForm((f) => ({ ...f, inconsistencyResolved: true }));
         sendFinal();
       } else {
-        if (chip === "Bought a home") setForm((f) => ({ ...f, boughtHome: true }));
-        if (chip === "Got married") setForm((f) => ({ ...f, gotMarried: true }));
-        if (chip === "Had a child") setForm((f) => ({ ...f, hadChild: true }));
-        if (chip === "Student loan interest") setForm((f) => ({ ...f, studentLoan: true }));
-        if (chip === "Charitable donations") setForm((f) => ({ ...f, charitableDonations: true }));
+        const statusMap: Record<string, string> = {
+          "Married filing jointly": "Married Filing Jointly",
+          "Married filing separately": "Married Filing Separately",
+        };
+        setForm((f) => ({ ...f, filingStatus: statusMap[chip] ?? chip, inconsistencyResolved: true }));
         sendFinal();
       }
     }
@@ -1233,24 +1453,37 @@ function AgentScreen({
   const handleMultiToggle = (msgId: string, chip: string) => {
     setMultiSelections((prev) => {
       const current = prev[msgId] ?? [];
-      const next = current.includes(chip) ? current.filter((c) => c !== chip) : [...current, chip];
-      // Immediately update form checkboxes as user toggles
-      if (msgId === "q2_multi") {
+      let next = current.includes(chip) ? current.filter((c) => c !== chip) : [...current, chip];
+
+      // Q2 checkbox: mutual exclusivity for "None of these"
+      if (msgId === "q2_income") {
+        if (chip === "None of these" && next.includes("None of these")) {
+          next = ["None of these"]; // selecting "None of these" clears all others
+        } else if (chip !== "None of these") {
+          next = next.filter((c) => c !== "None of these"); // selecting anything clears "None"
+        }
         setForm((f) => ({
           ...f,
+          investmentsChecked: next.includes("Stocks"),
           cryptoChecked: next.includes("Crypto"),
-          investmentsChecked: next.includes("Investments"),
-          freelanceChecked: next.includes("Freelance"),
+          freelanceChecked: next.includes("Freelance work"),
+          rentalChecked: next.includes("Rental income"),
         }));
       }
-      if (msgId === "q3_multi") {
+
+      if (msgId === "q3_events") {
+        if (chip === "None of these" && next.includes("None of these")) {
+          next = ["None of these"];
+        } else if (chip !== "None of these") {
+          next = next.filter((c) => c !== "None of these");
+        }
         setForm((f) => ({
           ...f,
           boughtHome: next.includes("Bought a home"),
           gotMarried: next.includes("Got married"),
           hadChild: next.includes("Had a child"),
-          studentLoan: next.includes("Student loan interest"),
-          charitableDonations: next.includes("Charitable donations"),
+          studentLoan: next.includes("Paid student loan interest"),
+          charitableDonations: next.includes("Made charitable donations"),
         }));
       }
       return { ...prev, [msgId]: next };
@@ -1264,43 +1497,98 @@ function AgentScreen({
     const userMsg: ChatMessage = { id: `u_${Date.now()}`, from: "user", text: summary };
     setMessages((prev) => [...prev, userMsg]);
 
-    if (msgId === "q2_multi") {
+    if (msgId === "q2_income") {
       setProgress(82);
-      const needsB = selected.includes("Crypto") || selected.includes("Investments");
-      const needsNEC = selected.includes("Freelance");
-      if (needsB) {
-        send1099BRequest();
-      } else if (needsNEC) {
-        sendNECRequest();
+      const hasNone = selected.includes("None of these");
+      const hasCrypto = selected.includes("Crypto");
+      const hasStocks = selected.includes("Stocks");
+      const hasFreelance = selected.includes("Freelance work");
+      const hasRental = selected.includes("Rental income");
+      const needsB = hasCrypto || hasStocks;
+      const needsNEC = hasFreelance;
+
+      if (!hasNone && selected.length > 0) {
+        let ackText = "";
+        if (needsB && needsNEC && hasRental) {
+          ackText = "Got it — I've noted rental income. I'll also need your 1099-B and 1099-NEC.";
+        } else if (needsB && needsNEC) {
+          ackText = "Got it — I'll need your 1099-B and 1099-NEC for those.";
+        } else if (needsB && hasRental) {
+          ackText = "Got it — I've noted rental income. I'll also need your 1099-B for the crypto/stocks activity.";
+        } else if (needsNEC && hasRental) {
+          ackText = "Got it — I've noted rental income. I'll also need your 1099-NEC for the freelance income.";
+        } else if (needsB) {
+          ackText = "Got it — I'll need your 1099-B for that.";
+        } else if (needsNEC) {
+          ackText = "Got it — I'll need your 1099-NEC for that.";
+        } else if (hasRental) {
+          ackText = "Got it — I've noted rental income. The Tax Prep Agent will follow up on the details.";
+        }
+        if (ackText) {
+          addSageMessage({ from: "sage", text: ackText, id: `q2_ack_${Date.now()}` });
+        }
+        if (needsB) {
+          send1099BRequest(1200);
+        } else if (needsNEC) {
+          sendNECRequest(1200);
+        } else {
+          sendQ3(1200); // rental only
+        }
       } else {
-        sendQ3();
+        sendQ3(); // "None of these"
       }
     }
-    if (msgId === "q3_multi") sendFinal();
+    if (msgId === "q3_events") checkInconsistencyAndFinalize();
 
-    if (msgId === "r_delta_multi") {
-      // Apply only the flags for chips the user actually selected
-      if (selected.includes("New employer")) {
-        setReturningChangedEmployer(true);
+    if (msgId === "r_delta") {
+      const hasNone = selected.includes("None of these");
+      const hasNewEmployer = selected.includes("New employer");
+      const hasCrypto = selected.includes("New income — crypto or investments");
+      const hasFreelance = selected.includes("Freelance work");
+      const hasRental = selected.includes("Rental income");
+      const hasMarried = selected.includes("Got married");
+      const hasBoughtHome = selected.includes("Bought a home");
+      const hasChild = selected.includes("Had a child");
+      const docList = ([hasCrypto && "1099-B", hasFreelance && "1099-NEC"] as (string | false)[]).filter(Boolean).join(" and ");
+      const hasDoc = Boolean(docList);
+
+      // Set all form flags simultaneously
+      if (hasNewEmployer) setReturningChangedEmployer(true);
+      setForm((f) => ({
+        ...f,
+        ...(hasCrypto && { cryptoChecked: true, investmentsChecked: true }),
+        ...(hasFreelance && { freelanceChecked: true }),
+        ...(hasRental && { rentalChecked: true }),
+        ...(hasMarried && { gotMarried: true, filingStatus: "Married Filing Jointly", filingStatusPending: true }),
+        ...(hasBoughtHome && { boughtHome: true }),
+        ...(hasChild && { hadChild: true }),
+      }));
+
+      // Build combined ack message
+      let ackText: string;
+      if (hasNone) {
+        ackText = "Got it — let's grab your updated W2 and we'll be done.";
+      } else if (selected.length === 1) {
+        if (hasNewEmployer) ackText = "Got it — I'll update your employer info from the new W2.";
+        else if (hasCrypto) ackText = "Got it — I've flagged a 1099-B as pending for the new income.";
+        else if (hasFreelance) ackText = "Got it — I've flagged a 1099-NEC as pending for the freelance income.";
+        else if (hasRental) ackText = "Got it — I've noted rental income. The Tax Prep Agent will follow up on the details.";
+        else if (hasMarried) ackText = "Got it — I've flagged your filing status to confirm.";
+        else if (hasBoughtHome) ackText = "Got it — noted.";
+        else ackText = "Got it — I've noted a new dependent.";
+      } else {
+        // Multiple selections — build combined message
+        const sentences: string[] = [];
+        if (hasMarried) sentences.push("I've flagged your filing status to confirm");
+        if (hasChild) sentences.push("I've noted a new dependent");
+        if (hasBoughtHome) sentences.push("I've noted a home purchase");
+        if (hasNewEmployer) sentences.push("I'll update your employer info from the new W2");
+        if (hasRental) sentences.push(`I've noted rental income${!hasDoc ? " — the Tax Prep Agent will follow up on the details" : ""}`);
+        if (hasDoc) sentences.push(`I'll ${hasRental ? "also " : ""}need your ${docList} for that`);
+        ackText = "Got it — " + sentences.join(". ") + ".";
       }
-      if (selected.includes("Got married")) {
-        setForm((f) => ({ ...f, filingStatus: "Married Filing Jointly", filingStatusPending: true }));
-      }
-      if (selected.includes("New income — crypto or investments")) {
-        setForm((f) => ({ ...f, cryptoChecked: true }));
-      }
-      if (selected.includes("Bought a home")) {
-        setForm((f) => ({ ...f, boughtHome: true }));
-      }
-      if (selected.includes("Had a child")) {
-        setForm((f) => ({ ...f, hadChild: true }));
-      }
-      // "New employer" selected → no form flag, just routes to W2 upload
-      addSageMessage({
-        from: "sage",
-        text: "Got it — I've updated your profile with those changes.",
-        id: `r_delta_multi_ack_${Date.now()}`,
-      });
+
+      addSageMessage({ from: "sage", text: ackText, id: `r_delta_ack_${Date.now()}` });
       showReturningW2Upload(1200);
     }
   };
@@ -1324,7 +1612,15 @@ function AgentScreen({
         setProgress(95);
         addSageMessage({
           from: "sage",
-          text: "Got it — I can see you're now at Google LLC. Earnings updated to $91,200, federal tax withheld $10,900.",
+          text: "Here's what I found from your 2025 W-2:",
+          extractionChecklist: [
+            { label: "Employer", value: "Google LLC", oldValue: "Accenture" },
+            { label: "Wages", value: "$91,200", oldValue: "$87,000" },
+            { label: "Federal withholding", value: "$10,900", oldValue: "$10,200" },
+            { label: "State withholding", value: "$4,300", oldValue: "$4,100" },
+            { label: "Address", value: "unchanged", unchanged: true },
+            { label: "Employer EIN", value: "unchanged", unchanged: true },
+          ],
           chips: ["Yes, looks right", "Something looks off"],
           id: "returning_w2_confirm",
         }, 800);
@@ -1342,7 +1638,15 @@ function AgentScreen({
         setProgress(95);
         addSageMessage({
           from: "sage",
-          text: "Got it — same employer, Accenture. Your 2025 earnings updated to $91,200, federal tax withheld $10,900.",
+          text: "Here's what I found from your 2025 W-2:",
+          extractionChecklist: [
+            { label: "Employer", value: "Accenture", unchanged: true },
+            { label: "Wages", value: "$91,200", oldValue: "$87,000" },
+            { label: "Federal withholding", value: "$10,900", oldValue: "$10,200" },
+            { label: "State withholding", value: "$4,300", oldValue: "$4,100" },
+            { label: "Address", value: "unchanged", unchanged: true },
+            { label: "Employer EIN", value: "unchanged", unchanged: true },
+          ],
           chips: ["Yes, looks right", "Something looks off"],
           id: "returning_w2_confirm",
         }, 800);
@@ -1357,15 +1661,10 @@ function AgentScreen({
         id: "returning_1099b_confirm",
       }, 800);
       setProgress(97);
-      addSageMessage({
-        from: "sage",
-        text: "All set James. Here's your updated profile — everything from last year carried forward with this year's new numbers. Take a quick look and I'll pass it to the Tax Prep Agent.",
-        actionButton: "Review & confirm",
-        id: "returning_final",
-      }, 1600);
+      sendReturningFinal(1600);
     }
 
-    else if (msgId === "s2_upload") {
+    else if (msgId === "s1" || msgId === "s2_upload") {
       // W2 extracted — fill all fields at once
       setForm((f) => ({
         ...f,
@@ -1386,7 +1685,15 @@ function AgentScreen({
       setProgress(60);
       addSageMessage({
         from: "sage",
-        text: "Got it. I can see you worked at Google LLC in 2025 and earned $72,400. Federal taxes withheld were $8,640. Does that look right?",
+        text: "Here's what I found from your W-2:",
+        extractionChecklist: [
+          { label: "Employer", value: "Google LLC" },
+          { label: "Wages", value: "$72,400" },
+          { label: "Federal withholding", value: "$8,640" },
+          { label: "State withholding", value: "$3,200" },
+          { label: "Address", value: "123 Main St, Austin TX 78701" },
+          { label: "Employer EIN", value: "61-1234567" },
+        ],
         chips: ["Yes, that's correct", "Something looks off"],
         id: "s3_confirm",
       }, 800);
@@ -1431,15 +1738,16 @@ function AgentScreen({
   const handleQ2NL = (text: string) => {
     const t = text.toLowerCase();
     const hasCrypto = ["bitcoin", "crypto", "ethereum", "eth", "btc", "coin", "coinbase", "binance", "traded", "token"].some((k) => t.includes(k));
-    const hasInvestments = ["stocks", "invested", "investments", "shares", "brokerage", "dividends", "robinhood", "etf"].some((k) => t.includes(k));
+    const hasStocks = ["stock", "stocks", "invested", "investments", "shares", "share", "brokerage", "dividends", "robinhood", "etf", "etrade", "fidelity", "vanguard", "schwab", "sold stock", "stock market"].some((k) => t.includes(k));
     const hasFreelance = ["freelance", "freelanced", "contract", "consulting", "side job", "gig", "fiverr", "upwork"].some((k) => t.includes(k));
-    const hasNone = !hasCrypto && !hasInvestments && !hasFreelance &&
+    const hasRental = ["rental", "rent", "rented", "landlord", "tenant", "property income", "rental property", "airbnb", "vrbo"].some((k) => t.includes(k));
+    const hasNone = !hasCrypto && !hasStocks && !hasFreelance && !hasRental &&
       ["nothing", "nope", "none", "no changes", "all good", "same"].some((k) => t.includes(k));
 
-    if (!hasCrypto && !hasInvestments && !hasFreelance && !hasNone) {
+    if (!hasCrypto && !hasStocks && !hasFreelance && !hasRental && !hasNone) {
       addSageMessage({
         from: "sage",
-        text: "I didn't quite catch that — did you have any crypto, investments, or freelance income? You can select from the options above or try typing again.",
+        text: "I didn't quite catch that — did you have any stocks, crypto, freelance, or rental income? You can select from the options above or try typing again.",
         id: `nl_q2_retry_${Date.now()}`,
       }, 600);
       return;
@@ -1450,45 +1758,59 @@ function AgentScreen({
 
     // Update form
     if (hasCrypto) setForm((f) => ({ ...f, cryptoChecked: true }));
-    if (hasInvestments) setForm((f) => ({ ...f, investmentsChecked: true }));
+    if (hasStocks) setForm((f) => ({ ...f, investmentsChecked: true }));
     if (hasFreelance) setForm((f) => ({ ...f, freelanceChecked: true }));
+    if (hasRental) setForm((f) => ({ ...f, rentalChecked: true }));
 
-    // Pulse matching chips
-    const toHighlight: string[] = [];
-    if (hasCrypto) toHighlight.push("Crypto");
-    if (hasInvestments) toHighlight.push("Investments");
-    if (hasFreelance) toHighlight.push("Freelance");
-    if (hasNone) toHighlight.push("None of these");
-    if (toHighlight.length) pulseChips("q2_income", toHighlight);
+    // Update checkbox state so rows show as checked
+    const nlChecked: string[] = [];
+    if (hasStocks) nlChecked.push("Stocks");
+    if (hasCrypto) nlChecked.push("Crypto");
+    if (hasFreelance) nlChecked.push("Freelance work");
+    if (hasRental) nlChecked.push("Rental income");
+    if (hasNone) nlChecked.push("None of these");
+    if (nlChecked.length) {
+      setMultiSelections((prev) => ({ ...prev, q2_income: nlChecked }));
+      pulseChips("q2_income", nlChecked);
+    }
 
-    // Build reply
-    let replyText: string;
     if (hasNone) {
-      replyText = "Got it — no additional income noted.";
+      // Auto-advance after 0.8s — no Continue click needed
+      setTimeout(() => sendQ3(0), 800);
+      return;
+    }
+
+    // Build combined ack reply
+    const needsB = hasCrypto || hasStocks;
+    const needsNEC = hasFreelance;
+    let replyText: string;
+    if (needsB && needsNEC && hasRental) {
+      replyText = "Got it — I've noted rental income. I'll also need your 1099-B and 1099-NEC.";
+    } else if (needsB && needsNEC) {
+      replyText = "Got it — I'll need your 1099-B and 1099-NEC for those.";
+    } else if (needsB && hasRental) {
+      replyText = "Got it — I've noted rental income. I'll also need your 1099-B for the crypto/stocks activity.";
+    } else if (needsNEC && hasRental) {
+      replyText = "Got it — I've noted rental income. I'll also need your 1099-NEC for the freelance income.";
+    } else if (needsB) {
+      replyText = hasCrypto && hasStocks
+        ? "Got it — I'll need your 1099-B for the crypto and stocks activity."
+        : hasCrypto
+          ? "Got it — I'll need your 1099-B for the crypto activity."
+          : "Got it — I'll need your 1099-B for the stocks activity.";
+    } else if (needsNEC) {
+      replyText = "Got it — I'll need your 1099-NEC for the freelance income.";
     } else {
-      const detected: string[] = [];
-      const docs: string[] = [];
-      if (hasCrypto) { detected.push("crypto"); docs.push("1099-B"); }
-      if (hasInvestments) { detected.push("investment"); docs.push("1099-B"); }
-      if (hasFreelance) { detected.push("freelance"); docs.push("1099-NEC"); }
-      const uniqueDocs = [...new Set(docs)];
-      if (detected.length === 1) {
-        if (hasCrypto) replyText = "Got it — I've flagged a 1099-B for your crypto activity. I'll ask for that after your W2.";
-        else if (hasInvestments) replyText = "Got it — I've noted investment income. I'll need your 1099-B after your W2.";
-        else replyText = "Got it — I've noted freelance income. I'll need your 1099-NEC after your W2.";
-      } else {
-        replyText = `Got it — I've noted ${detected.join(" and ")} income. I'll need your ${uniqueDocs.join(" and ")} after your W2.`;
-      }
+      replyText = "Got it — I've noted rental income. The Tax Prep Agent will follow up on the details.";
     }
     addSageMessage({ from: "sage", text: replyText, id: `nl_q2_confirm_${Date.now()}` }, 600);
 
-    // Proceed exactly as chip path
-    if (hasNone) {
-      sendQ3(1400);
+    if (needsB) {
+      send1099BRequest(1400);
+    } else if (needsNEC) {
+      sendNECRequest(1400);
     } else {
-      const needsB = hasCrypto || hasInvestments;
-      if (needsB) send1099BRequest(1400);
-      else sendNECRequest(1400);
+      sendQ3(1400); // rental only
     }
   };
 
@@ -1520,15 +1842,24 @@ function AgentScreen({
     if (hasStudentLoan) setForm((f) => ({ ...f, studentLoan: true }));
     if (hasCharity) setForm((f) => ({ ...f, charitableDonations: true }));
 
-    // Pulse all matching chips
-    const toHighlight: string[] = [];
-    if (hasHome) toHighlight.push("Bought a home");
-    if (hasMarried) toHighlight.push("Got married");
-    if (hasChild) toHighlight.push("Had a child");
-    if (hasStudentLoan) toHighlight.push("Student loan interest");
-    if (hasCharity) toHighlight.push("Charitable donations");
-    if (hasNone) toHighlight.push("None");
-    if (toHighlight.length) pulseChips("q3_events", toHighlight);
+    // Update checkbox state so rows show as checked
+    const nlChecked: string[] = [];
+    if (hasHome) nlChecked.push("Bought a home");
+    if (hasMarried) nlChecked.push("Got married");
+    if (hasChild) nlChecked.push("Had a child");
+    if (hasStudentLoan) nlChecked.push("Paid student loan interest");
+    if (hasCharity) nlChecked.push("Made charitable donations");
+    if (hasNone) nlChecked.push("None of these");
+    if (nlChecked.length) {
+      setMultiSelections((prev) => ({ ...prev, q3_events: nlChecked }));
+      pulseChips("q3_events", nlChecked);
+    }
+
+    if (hasNone) {
+      // Auto-advance after 0.8s
+      setTimeout(() => checkInconsistencyAndFinalize(0), 800);
+      return;
+    }
 
     // Build reply
     const eventLabels: string[] = [];
@@ -1539,23 +1870,19 @@ function AgentScreen({
     if (hasCharity) eventLabels.push("charitable donations");
 
     let replyText: string;
-    if (eventLabels.length === 0) {
-      replyText = "Got it — no life events to note.";
+    if (eventLabels.length === 1) {
+      const body = `I've noted ${eventLabels[0]}.`;
+      replyText = hasMarried ? `Congratulations! ${body}` : `Got it — ${body}`;
     } else {
-      let body: string;
-      if (eventLabels.length === 1) {
-        body = `I've noted ${eventLabels[0]}.`;
-      } else {
-        const qualifier = eventLabels.length === 2 ? "both" : "all";
-        const joined = eventLabels.length === 2
-          ? `${eventLabels[0]} and ${eventLabels[1]}`
-          : `${eventLabels.slice(0, -1).join(", ")}, and ${eventLabels[eventLabels.length - 1]}`;
-        body = `I've noted ${joined} — ${qualifier} will affect your return.`;
-      }
+      const qualifier = eventLabels.length === 2 ? "both" : "all";
+      const joined = eventLabels.length === 2
+        ? `${eventLabels[0]} and ${eventLabels[1]}`
+        : `${eventLabels.slice(0, -1).join(", ")}, and ${eventLabels[eventLabels.length - 1]}`;
+      const body = `I've noted ${joined} — ${qualifier} will affect your return.`;
       replyText = hasMarried ? `Congratulations! ${body}` : `Got it — ${body}`;
     }
     addSageMessage({ from: "sage", text: replyText, id: `nl_q3_confirm_${Date.now()}` }, 600);
-    sendFinal(1400);
+    checkInconsistencyAndFinalize(1400);
   };
 
   const handleSend = () => {
@@ -1603,6 +1930,10 @@ function AgentScreen({
         @keyframes nl-chip-pulse {
           0%, 100% { background: #FFFFFF; }
           50% { background: #D4E8DC; box-shadow: 0 0 0 2px #C8D9D2; }
+        }
+        @keyframes nl-checkbox-pulse {
+          0%, 100% { background: #EAF0ED; }
+          50% { background: #B8D4C8; box-shadow: 0 0 0 2px #5C7A6A; }
         }
       `}</style>
       <TopBar activeStep={0} userName={userName} />
@@ -1656,6 +1987,7 @@ function AgentScreen({
                 onMultiDone={() => handleMultiDone(msg.id)}
                 onActionButton={onReview}
                 onUploadVerified={() => handleUploadVerified(msg.id)}
+                onFooterLink={msg.id === "s1" ? handleFooterLink : undefined}
               />
             ))}
             <div ref={chatEndRef} />
@@ -1748,14 +2080,16 @@ function SummaryScreen({
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [showB1099Upload, setShowB1099Upload] = useState(false);
+  const [filingHelpOpen, setFilingHelpOpen] = useState(false);
   const [showNec1099Upload, setShowNec1099Upload] = useState(false);
   const set = <K extends keyof FormState>(key: K, val: FormState[K]) =>
     setForm((f) => ({ ...f, [key]: val }));
 
   const additionalIncome = [
     form.cryptoChecked && "Crypto",
-    form.investmentsChecked && "Investments",
+    form.investmentsChecked && "Stocks",
     form.freelanceChecked && "Freelance",
+    form.rentalChecked && "Rental income",
   ].filter(Boolean).join(", ") || "None";
 
   const lifeEvents = [
@@ -1779,15 +2113,186 @@ function SummaryScreen({
     </span>
   );
 
+  // ── Confidence score ────────────────────────────────────────────────────────
+  let confidenceScore = 100;
+  const scoreRows: Array<{ ok: boolean; text: string }> = [];
+
+  if (userType === "new") {
+    // Maya's score
+    if (form.w2Status === "verified") {
+      scoreRows.push({ ok: true, text: "W-2 verified" });
+    } else {
+      confidenceScore -= 20;
+      scoreRows.push({ ok: false, text: "W-2 not verified" });
+    }
+
+    if (form.filingStatus) {
+      scoreRows.push({ ok: true, text: `Filing status confirmed — ${form.filingStatus}` });
+    } else {
+      confidenceScore -= 15;
+      scoreRows.push({ ok: false, text: "Filing status not confirmed" });
+    }
+
+    if (form.cryptoChecked || form.investmentsChecked) {
+      const bLabel = form.cryptoChecked && form.investmentsChecked
+        ? "Crypto/stocks income"
+        : form.cryptoChecked ? "Crypto income" : "Stocks income";
+      if (form.b1099Status === "verified") {
+        scoreRows.push({ ok: true, text: `${bLabel} — 1099-B verified` });
+      } else {
+        confidenceScore -= 10;
+        scoreRows.push({ ok: false, text: `${bLabel} — 1099-B pending` });
+      }
+    }
+
+    if (form.freelanceChecked) {
+      if (form.nec1099Status === "verified") {
+        scoreRows.push({ ok: true, text: "Freelance income — 1099-NEC verified" });
+      } else {
+        confidenceScore -= 10;
+        scoreRows.push({ ok: false, text: "Freelance income — 1099-NEC pending" });
+      }
+    }
+
+    if (form.rentalChecked) {
+      scoreRows.push({ ok: true, text: "Rental income noted — no document required" });
+    }
+
+    if (form.q3Answered) {
+      const events = [
+        form.boughtHome && "bought a home",
+        form.gotMarried && "got married",
+        form.hadChild && "had a child",
+        form.studentLoan && "paid student loan interest",
+        form.charitableDonations && "made charitable donations",
+      ].filter(Boolean) as string[];
+      const eventsText = events.length > 0 ? events.join(", ") : "None reported";
+      scoreRows.push({ ok: true, text: `Life events noted — ${eventsText}` });
+    } else {
+      confidenceScore -= 5;
+      scoreRows.push({ ok: false, text: "Life events not answered" });
+    }
+
+    const hasConditionalDocs = form.cryptoChecked || form.investmentsChecked || form.freelanceChecked;
+    const allConditionalDocsVerified =
+      (!(form.cryptoChecked || form.investmentsChecked) || form.b1099Status === "verified") &&
+      (!form.freelanceChecked || form.nec1099Status === "verified");
+    if (hasConditionalDocs && allConditionalDocsVerified) {
+      scoreRows.push({ ok: true, text: "No missing documents detected" });
+    }
+
+    if (form.gotMarried) {
+      if (form.inconsistencyResolved) {
+        scoreRows.push({ ok: true, text: "Filing status reviewed" });
+      } else {
+        confidenceScore -= 15;
+        scoreRows.push({ ok: false, text: "Filing status inconsistency unresolved" });
+      }
+    }
+  } else {
+    // James's score — returning user
+    scoreRows.push({ ok: true, text: "2024 return on file" });
+    scoreRows.push({ ok: true, text: "Prior year profile loaded" });
+
+    if (form.w2Status === "verified") {
+      scoreRows.push({ ok: true, text: "2025 W-2 verified" });
+    } else {
+      confidenceScore -= 20;
+      scoreRows.push({ ok: false, text: "2025 W-2 not verified" });
+    }
+
+    const filingConfirmed = !!form.filingStatus && !form.filingStatusPending;
+    if (filingConfirmed) {
+      scoreRows.push({ ok: true, text: `Filing status confirmed — ${form.filingStatus}` });
+    } else {
+      confidenceScore -= 15;
+      scoreRows.push({ ok: false, text: "Filing status not confirmed" });
+    }
+
+    if (form.cryptoChecked || form.investmentsChecked) {
+      const bLabel = form.cryptoChecked && form.investmentsChecked
+        ? "Crypto/stocks income"
+        : form.cryptoChecked ? "Crypto income" : "Stocks income";
+      if (form.b1099Status === "verified") {
+        scoreRows.push({ ok: true, text: `${bLabel} — 1099-B verified` });
+      } else {
+        confidenceScore -= 10;
+        scoreRows.push({ ok: false, text: `${bLabel} — 1099-B pending` });
+      }
+    }
+
+    if (form.freelanceChecked) {
+      if (form.nec1099Status === "verified") {
+        scoreRows.push({ ok: true, text: "Freelance income — 1099-NEC verified" });
+      } else {
+        confidenceScore -= 10;
+        scoreRows.push({ ok: false, text: "Freelance income — 1099-NEC pending" });
+      }
+    }
+
+    if (form.rentalChecked) {
+      scoreRows.push({ ok: true, text: "Rental income noted — no document required" });
+    }
+
+    const lifeEventsList = [
+      form.boughtHome && "bought a home",
+      form.gotMarried && "got married",
+      form.hadChild && "had a child",
+    ].filter(Boolean) as string[];
+    if (lifeEventsList.length > 0) {
+      scoreRows.push({ ok: true, text: `Life event noted — ${lifeEventsList.join(", ")}` });
+    }
+
+    if (form.gotMarried) {
+      if (form.inconsistencyResolved) {
+        scoreRows.push({ ok: true, text: "Filing status reviewed" });
+      } else {
+        confidenceScore -= 15;
+        scoreRows.push({ ok: false, text: "Filing status inconsistency unresolved" });
+      }
+    }
+  }
+
+  confidenceScore = Math.max(0, confidenceScore);
+  // ── End confidence score ───────────────────────────────────────────────────
+
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", background: "#FAFAF8", fontFamily: "Inter, sans-serif" }}>
       <TopBar activeStep={4} userName={form.firstName || "You"} />
       <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", padding: "48px 24px" }}>
         <div style={{ width: "100%", maxWidth: 680 }}>
           <h1 style={{ fontSize: 28, fontWeight: 600, color: "#1A1A1A", marginBottom: 8 }}>Here's what Sage collected.</h1>
-          <p style={{ fontSize: 15, color: "#6B6B6B", marginBottom: 32 }}>
+          <p style={{ fontSize: 15, color: "#6B6B6B", marginBottom: 24 }}>
             Review before we hand off to the Tax Prep Agent. You can edit anything here.
           </p>
+
+          {/* Confidence score card */}
+          <div style={{ background: "#FFFFFF", border: "1px solid #E8E8E4", borderRadius: 12, padding: 24, marginBottom: 24 }}>
+            <div style={{ fontSize: 11, fontWeight: 500, color: "#666666", textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: "Inter, sans-serif", marginBottom: 6 }}>
+              Tax Profile Confidence
+            </div>
+            <div style={{ fontSize: 48, fontWeight: 600, color: "#1A1A1A", lineHeight: 1, marginBottom: 20, fontFamily: "Inter, sans-serif" }}>
+              {confidenceScore}%
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {scoreRows.map((row, i) => (
+                <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 14, fontFamily: "Inter, sans-serif", color: "#1A1A1A" }}>
+                  {row.ok ? (
+                    <svg width="14" height="12" viewBox="0 0 14 12" fill="none" style={{ flexShrink: 0, marginTop: 2 }}>
+                      <path d="M1.5 6L5.5 10L12.5 1.5" stroke="#4A7C59" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  ) : (
+                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" style={{ flexShrink: 0, marginTop: 1 }}>
+                      <path d="M7 2L12.5 11.5H1.5L7 2Z" stroke="#D97706" strokeWidth="1.5" strokeLinejoin="round" fill="none" />
+                      <path d="M7 6V8.5" stroke="#D97706" strokeWidth="1.4" strokeLinecap="round" />
+                      <circle cx="7" cy="10" r="0.6" fill="#D97706" />
+                    </svg>
+                  )}
+                  <span>{row.text}</span>
+                </div>
+              ))}
+            </div>
+          </div>
 
           <div style={{ background: "#FFFFFF", border: "1px solid #E8E8E4", borderRadius: 12, padding: "0 32px", marginBottom: 24 }}>
 
@@ -1847,14 +2352,27 @@ function SummaryScreen({
               onEdit={() => setEditing("filing")}
               onSave={() => setEditing(null)}
               readContent={
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span style={{ fontSize: 15, color: form.filingStatus ? "#1A1A1A" : "#9B9B9B", fontFamily: "Inter, sans-serif" }}>
-                    {form.filingStatus || "—"}
-                  </span>
-                  {form.filingStatusPending && (
-                    <span title="Please confirm your filing status" style={{ fontSize: 11, color: "#92700A", background: "#FEF3C7", border: "1px solid #F0DFA0", borderRadius: 4, padding: "2px 7px", fontFamily: "Inter, sans-serif", cursor: "default" }}>
-                      ⚠ Confirm
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ fontSize: 15, color: form.filingStatus ? "#1A1A1A" : "#9B9B9B", fontFamily: "Inter, sans-serif" }}>
+                      {form.filingStatus || "—"}
                     </span>
+                    {form.filingStatusPending && (
+                      <span title="Please confirm your filing status" style={{ fontSize: 11, color: "#92700A", background: "#FEF3C7", border: "1px solid #F0DFA0", borderRadius: 4, padding: "2px 7px", fontFamily: "Inter, sans-serif", cursor: "default" }}>
+                        ⚠ Confirm
+                      </span>
+                    )}
+                    {(form.filingStatus === "Married Filing Jointly" || form.filingStatus === "Married Filing Separately") && (
+                      <button
+                        onClick={() => setFilingHelpOpen((o) => !o)}
+                        style={{ width: 16, height: 16, borderRadius: "50%", border: "1px solid #BBBBBB", background: "#F7F7F5", fontSize: 10, color: "#888888", cursor: "pointer", fontFamily: "Inter, sans-serif", display: "flex", alignItems: "center", justifyContent: "center", padding: 0, flexShrink: 0 }}
+                      >?</button>
+                    )}
+                  </div>
+                  {filingHelpOpen && (
+                    <div style={{ marginTop: 6, padding: "10px 14px", background: "#F7F7F5", borderRadius: 6, fontSize: 13, color: "#444444", lineHeight: 1.5, fontFamily: "Inter, sans-serif" }}>
+                      Filing jointly combines both incomes on one return and usually results in a lower overall tax rate for married couples.
+                    </div>
                   )}
                 </div>
               }
@@ -1883,8 +2401,9 @@ function SummaryScreen({
               editContent={
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <CheckboxField label="Crypto" checked={form.cryptoChecked} onChange={(v) => set("cryptoChecked", v)} />
-                  <CheckboxField label="Investments" checked={form.investmentsChecked} onChange={(v) => set("investmentsChecked", v)} />
+                  <CheckboxField label="Stocks" checked={form.investmentsChecked} onChange={(v) => set("investmentsChecked", v)} />
                   <CheckboxField label="Freelance" checked={form.freelanceChecked} onChange={(v) => set("freelanceChecked", v)} />
+                  <CheckboxField label="Rental Income" checked={form.rentalChecked} onChange={(v) => set("rentalChecked", v)} />
                 </div>
               }
             />
@@ -2099,20 +2618,22 @@ const JAMES_PRIOR: FormState = {
   filingStatus: "Single", filingStatusPending: false,
   employmentType: "W2 Employee", employerName: "Accenture",
   wages: "$87,000", federalTaxWithheld: "$10,200", stateTaxWithheld: "$4,100",
-  cryptoChecked: false, freelanceChecked: false, investmentsChecked: false,
+  cryptoChecked: false, freelanceChecked: false, investmentsChecked: false, rentalChecked: false,
   boughtHome: false, gotMarried: false, hadChild: false, changedJobs: false,
   studentLoan: false, charitableDonations: false,
   w2Status: "empty", b1099Status: "empty", nec1099Status: "empty",
+  q3Answered: true, inconsistencyResolved: false, // James's prior year Q3 is known
 };
 
 const EMPTY_FORM: FormState = {
   firstName: "", lastName: "", address: "",
   filingStatus: "", employmentType: "", employerName: "",
   wages: "", federalTaxWithheld: "", stateTaxWithheld: "",
-  cryptoChecked: false, freelanceChecked: false, investmentsChecked: false,
+  cryptoChecked: false, freelanceChecked: false, investmentsChecked: false, rentalChecked: false,
   boughtHome: false, gotMarried: false, hadChild: false, changedJobs: false,
   studentLoan: false, charitableDonations: false,
   w2Status: "empty", b1099Status: "empty", nec1099Status: "empty",
+  q3Answered: false, inconsistencyResolved: false,
 };
 
 export default function App() {
