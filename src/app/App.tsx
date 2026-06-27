@@ -208,6 +208,17 @@ interface HighlightState {
   stateTaxWithheld: boolean;
 }
 
+type ConfidenceLevel = "extracted" | "needs_review" | "confirmed" | "manually_updated" | "prior_year" | "updated_from_prior";
+interface FieldConfidenceState {
+  firstName?: ConfidenceLevel;
+  lastName?: ConfidenceLevel;
+  address?: ConfidenceLevel;
+  employerName?: ConfidenceLevel;
+  wages?: ConfidenceLevel;
+  federalTaxWithheld?: ConfidenceLevel;
+  stateTaxWithheld?: ConfidenceLevel;
+}
+
 // ─── Form field components ─────────────────────────────────────────────────────
 
 function SectionHeader({ label }: { label: string }) {
@@ -226,12 +237,16 @@ function EditableField({
   onChange,
   agentFilled,
   yearLabel,
+  confidence,
+  confidenceCustomText,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   agentFilled?: boolean;
   yearLabel?: string;
+  confidence?: ConfidenceLevel;
+  confidenceCustomText?: string;
 }) {
   const [userTouched, setUserTouched] = useState(false);
 
@@ -240,13 +255,29 @@ function EditableField({
     onChange(v);
   };
 
-  const border = userTouched ? "1px solid #5C7A6A" : "1px solid #E8E8E4";
+  const effectiveConfidence: ConfidenceLevel | undefined = userTouched ? "manually_updated" : confidence;
+  const needsReview = effectiveConfidence === "needs_review";
+  const border = userTouched ? "1px solid #5C7A6A" : needsReview ? "1px solid #D97706" : "1px solid #E8E8E4";
   const bg = agentFilled && !userTouched ? "#EAF0ED" : "#F7F7F5";
+
+  let confidenceText: string | null = null;
+  let confidenceColor = "#4A7C59";
+  if (effectiveConfidence === "extracted") { confidenceText = "✓ Extracted from W2"; }
+  else if (effectiveConfidence === "needs_review") { confidenceText = "⚠ Needs review"; confidenceColor = "#D97706"; }
+  else if (effectiveConfidence === "confirmed") { confidenceText = "✓ Confirmed by user"; }
+  else if (effectiveConfidence === "manually_updated") { confidenceText = "✓ Manually updated"; }
+  else if (effectiveConfidence === "prior_year") { confidenceText = "↩ From 2024 return"; confidenceColor = "#888888"; }
+  else if (effectiveConfidence === "updated_from_prior") {
+    confidenceText = confidenceCustomText ? `✓ Updated — ${confidenceCustomText}` : "✓ Updated";
+  }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       <label style={{ fontSize: 11, fontWeight: 500, color: "#9B9B9B", textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "Inter, sans-serif", display: "flex", alignItems: "center", gap: 6 }}>
         {label}
+        {needsReview && (
+          <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#D97706", display: "inline-block", flexShrink: 0 }} />
+        )}
         {yearLabel && (
           <span style={{ fontSize: 10, color: "#B0B0AC", background: "#EBEBEA", borderRadius: 4, padding: "1px 5px", fontWeight: 400, textTransform: "none", letterSpacing: 0 }}>
             {yearLabel}
@@ -264,6 +295,11 @@ function EditableField({
           transition: "background 0.5s, border-color 0.2s", outline: "none", boxSizing: "border-box", width: "100%",
         }}
       />
+      {confidenceText && (
+        <span style={{ fontSize: 11, color: confidenceColor, fontFamily: "Inter, sans-serif", marginTop: 2 }}>
+          {confidenceText}
+        </span>
+      )}
     </div>
   );
 }
@@ -377,6 +413,7 @@ function FormPanel({
   highlight,
   progress,
   userType,
+  fieldConfidence,
 }: {
   form: FormState;
   setForm: React.Dispatch<React.SetStateAction<FormState>>;
@@ -384,6 +421,7 @@ function FormPanel({
   highlight: HighlightState;
   progress: number;
   userType: UserType;
+  fieldConfidence: FieldConfidenceState;
 }) {
   const set = <K extends keyof FormState>(key: K, val: FormState[K]) =>
     setForm((f) => ({ ...f, [key]: val }));
@@ -419,9 +457,9 @@ function FormPanel({
         <div style={{ marginBottom: 24 }}>
           <SectionHeader label="Personal Info" />
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <EditableField label="First Name" value={form.firstName} onChange={(v) => set("firstName", v)} agentFilled={highlight.firstName || !!form.firstName} />
-            <EditableField label="Last Name" value={form.lastName} onChange={(v) => set("lastName", v)} agentFilled={highlight.lastName || !!form.lastName} />
-            <EditableField label="Address" value={form.address} onChange={(v) => set("address", v)} agentFilled={highlight.address || !!form.address} />
+            <EditableField label="First Name" value={form.firstName} onChange={(v) => set("firstName", v)} agentFilled={highlight.firstName || !!form.firstName} confidence={fieldConfidence.firstName} />
+            <EditableField label="Last Name" value={form.lastName} onChange={(v) => set("lastName", v)} agentFilled={highlight.lastName || !!form.lastName} confidence={fieldConfidence.lastName} />
+            <EditableField label="Address" value={form.address} onChange={(v) => set("address", v)} agentFilled={highlight.address || !!form.address} confidence={fieldConfidence.address} />
             <SelectField
               label="Filing Status"
               value={form.filingStatus}
@@ -443,10 +481,10 @@ function FormPanel({
               const priorYear = userType === "returning" && form.w2Status === "empty" ? "2024" : undefined;
               return (
                 <>
-                  <EditableField label="Employer Name" value={form.employerName} onChange={(v) => set("employerName", v)} agentFilled={highlight.employerName || !!form.employerName} yearLabel={priorYear} />
-                  <EditableField label="Wages (Box 1)" value={form.wages} onChange={(v) => set("wages", v)} agentFilled={highlight.wages || !!form.wages} yearLabel={priorYear} />
-                  <EditableField label="Federal Tax Withheld (Box 2)" value={form.federalTaxWithheld} onChange={(v) => set("federalTaxWithheld", v)} agentFilled={highlight.federalTaxWithheld || !!form.federalTaxWithheld} yearLabel={priorYear} />
-                  <EditableField label="State Tax Withheld (Box 17)" value={form.stateTaxWithheld} onChange={(v) => set("stateTaxWithheld", v)} agentFilled={highlight.stateTaxWithheld || !!form.stateTaxWithheld} yearLabel={priorYear} />
+                  <EditableField label="Employer Name" value={form.employerName} onChange={(v) => set("employerName", v)} agentFilled={highlight.employerName || !!form.employerName} yearLabel={priorYear} confidence={fieldConfidence.employerName} confidenceCustomText={fieldConfidence.employerName === "updated_from_prior" ? "was Accenture" : undefined} />
+                  <EditableField label="Wages (Box 1)" value={form.wages} onChange={(v) => set("wages", v)} agentFilled={highlight.wages || !!form.wages} yearLabel={priorYear} confidence={fieldConfidence.wages} />
+                  <EditableField label="Federal Tax Withheld (Box 2)" value={form.federalTaxWithheld} onChange={(v) => set("federalTaxWithheld", v)} agentFilled={highlight.federalTaxWithheld || !!form.federalTaxWithheld} yearLabel={priorYear} confidence={fieldConfidence.federalTaxWithheld} />
+                  <EditableField label="State Tax Withheld (Box 17)" value={form.stateTaxWithheld} onChange={(v) => set("stateTaxWithheld", v)} agentFilled={highlight.stateTaxWithheld || !!form.stateTaxWithheld} yearLabel={priorYear} confidence={fieldConfidence.stateTaxWithheld} />
                 </>
               );
             })()}
@@ -626,6 +664,7 @@ interface ChatMessage {
   uploadReadingText?: string;
   uploadFooterLink?: string; // small text link below upload zone (e.g. "I don't have my W-2 yet")
   extractionChecklist?: Array<{ label: string; value: string; oldValue?: string; unchanged?: boolean }>; // verified rows rendered inside bubble
+  predictionList?: Array<{ icon: string; name: string; description: string; verified?: boolean }>; // upcoming document prediction list
   radioOptions?: string[]; // radio button list rendered inside bubble (single-select, like chips)
   radioTooltips?: Record<string, string>; // optional [?] tooltip text keyed by option label
   checkboxOptions?: string[]; // multi-select checkbox card list rendered inside bubble
@@ -725,6 +764,24 @@ function Bubble({
             <div style={{ marginTop: 6, fontSize: 14, color: "#1A1A1A", fontFamily: "Inter, sans-serif" }}>
               Does that look right?
             </div>
+          </div>
+        )}
+        {msg.predictionList && (
+          <div style={{ marginTop: 10, border: "1.5px dashed #D8D8D4", borderRadius: 8, background: "#F9F9F9", padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+            {msg.predictionList.map((item, i) => (
+              <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 14, fontFamily: "Inter, sans-serif" }}>
+                <span style={{ fontSize: 15, lineHeight: "20px", flexShrink: 0 }}>{item.icon}</span>
+                <span>
+                  <span style={{ fontWeight: 600, color: "#1A1A1A" }}>{item.name}</span>
+                  {" — "}
+                  {item.verified ? (
+                    <span style={{ color: "#4A7C59", fontWeight: 400 }}>Already uploaded ✓</span>
+                  ) : (
+                    <span style={{ color: "#888888", fontWeight: 400 }}>{item.description}</span>
+                  )}
+                </span>
+              </div>
+            ))}
           </div>
         )}
         {msg.uploadFilename && (
@@ -1011,12 +1068,13 @@ function Bubble({
 // ─── Screen 3 — Agent ─────────────────────────────────────────────────────────
 
 function AgentScreen({
-  userType, form, setForm, onReview,
+  userType, form, setForm, onMidFlowReview, onTerminalReview,
 }: {
   userType: UserType;
   form: FormState;
   setForm: React.Dispatch<React.SetStateAction<FormState>>;
-  onReview: () => void;
+  onMidFlowReview: () => void;
+  onTerminalReview: () => void;
 }) {
   const userName = userType === "new" ? "Maya" : "James";
 
@@ -1047,6 +1105,11 @@ function AgentScreen({
     firstName: false, lastName: false, address: false,
     employerName: false, wages: false, federalTaxWithheld: false, stateTaxWithheld: false,
   });
+  const [fieldConfidence, setFieldConfidence] = useState<FieldConfidenceState>(() =>
+    userType === "returning"
+      ? { firstName: "prior_year", lastName: "prior_year", address: "prior_year", employerName: "prior_year", wages: "prior_year", federalTaxWithheld: "prior_year", stateTaxWithheld: "prior_year" }
+      : {}
+  );
   const [progress, setProgress] = useState(userType === "returning" ? 70 : 0);
   const [awaitingCorrection, setAwaitingCorrection] = useState(false);
   const [returningChangedEmployer, setReturningChangedEmployer] = useState(false);
@@ -1068,13 +1131,32 @@ function AgentScreen({
 
   // ── Step helpers ─────────────────────────────────────────────────────────
 
-  const sendQ1 = (delayMs = 1800) => {
-    // Inference message appears first, then Q1 follows 1s later
+  const sendQ1 = (delayMs = 2800) => {
+    // Prediction message first
+    addSageMessage({
+      from: "sage",
+      text: "Based on your W-2, here's what I'll need from you if applicable:",
+      predictionList: [
+        { icon: "📄", name: "W-2", description: "Already uploaded", verified: true },
+        { icon: "📄", name: "1099-B", description: "If you traded crypto or stocks" },
+        { icon: "📄", name: "1099-NEC", description: "If you did any freelance work" },
+        { icon: "📄", name: "1098", description: "If you paid mortgage interest" },
+      ],
+      id: "s3_prediction",
+    }, delayMs - 2000);
+    // "We'll collect..." line 1s after prediction
+    addSageMessage({
+      from: "sage",
+      text: "We'll collect what's relevant as we go. Let's start with a few quick questions.",
+      id: "s3_prediction_followup",
+    }, delayMs - 1000);
+    // Inference message 1s after that
     addSageMessage({
       from: "sage",
       text: "Based on your W-2, it looks like you have one employer and no indicators of self-employment. I still need a few details that tax documents can't tell me.",
       id: "s3_inference",
-    }, delayMs - 1000);
+    }, delayMs);
+    // Q1 radio 1s after inference
     addSageMessage({
       from: "sage",
       text: "Which best describes you?",
@@ -1085,7 +1167,7 @@ function AgentScreen({
         "Head of household": "Head of household applies if you are unmarried and paid more than half the cost of keeping up a home for a qualifying person, like a child or dependent.",
       },
       id: "q1_filing",
-    }, delayMs);
+    }, delayMs + 1000);
   };
 
   const sendQ2 = (delayMs = 800) => {
@@ -1330,7 +1412,11 @@ function AgentScreen({
         });
         setAwaitingCorrection(true);
       } else {
-        // "Yes, looks right"
+        // "Yes, looks right" — promote needs_review → confirmed
+        setFieldConfidence((prev) => ({
+          ...prev,
+          ...(prev.stateTaxWithheld === "needs_review" && { stateTaxWithheld: "confirmed" }),
+        }));
         sendReturningConfirmation();
       }
     }
@@ -1363,6 +1449,11 @@ function AgentScreen({
         });
         setAwaitingCorrection(true);
       } else {
+        // "Yes, that's correct" — promote needs_review → confirmed; extracted stays extracted
+        setFieldConfidence((prev) => ({
+          ...prev,
+          ...(prev.stateTaxWithheld === "needs_review" && { stateTaxWithheld: "confirmed" }),
+        }));
         sendQ1();
       }
     }
@@ -1609,6 +1700,7 @@ function AgentScreen({
         }));
         setHighlight((h) => ({ ...h, employerName: true, wages: true, federalTaxWithheld: true, stateTaxWithheld: true }));
         setTimeout(() => setHighlight((h) => ({ ...h, employerName: false, wages: false, federalTaxWithheld: false, stateTaxWithheld: false })), 1000);
+        setFieldConfidence((prev) => ({ ...prev, employerName: "updated_from_prior", wages: "extracted", federalTaxWithheld: "extracted", stateTaxWithheld: "needs_review" }));
         setProgress(95);
         addSageMessage({
           from: "sage",
@@ -1635,6 +1727,7 @@ function AgentScreen({
         }));
         setHighlight((h) => ({ ...h, wages: true, federalTaxWithheld: true, stateTaxWithheld: true }));
         setTimeout(() => setHighlight((h) => ({ ...h, wages: false, federalTaxWithheld: false, stateTaxWithheld: false })), 1000);
+        setFieldConfidence((prev) => ({ ...prev, wages: "extracted", federalTaxWithheld: "extracted", stateTaxWithheld: "needs_review" }));
         setProgress(95);
         addSageMessage({
           from: "sage",
@@ -1682,6 +1775,11 @@ function AgentScreen({
         firstName: false, lastName: false, address: false,
         employerName: false, wages: false, federalTaxWithheld: false, stateTaxWithheld: false,
       }), 1000);
+      setFieldConfidence({
+        firstName: "extracted", lastName: "extracted", address: "extracted",
+        employerName: "extracted", wages: "extracted",
+        federalTaxWithheld: "extracted", stateTaxWithheld: "needs_review",
+      });
       setProgress(60);
       addSageMessage({
         from: "sage",
@@ -1894,6 +1992,11 @@ function AgentScreen({
 
     if (awaitingCorrection) {
       setAwaitingCorrection(false);
+      // Correction counts as full confirmation — promote needs_review → confirmed
+      setFieldConfidence((prev) => ({
+        ...prev,
+        ...(prev.stateTaxWithheld === "needs_review" && { stateTaxWithheld: "confirmed" }),
+      }));
       addSageMessage({
         from: "sage",
         text: "Got it, I've updated that.",
@@ -1946,6 +2049,7 @@ function AgentScreen({
           highlight={highlight}
           progress={progress}
           userType={userType}
+          fieldConfidence={fieldConfidence}
         />
 
         {/* Right chat */}
@@ -1963,7 +2067,7 @@ function AgentScreen({
               <div style={{ fontSize: 12, color: "#9B9B9B" }}>AI Tax Assistant</div>
             </div>
             <button
-              onClick={onReview}
+              onClick={onMidFlowReview}
               style={{
                 marginLeft: "auto", padding: "6px 14px", background: "#5C7A6A", color: "#FFFFFF",
                 border: "none", borderRadius: 6, fontSize: 13, cursor: "pointer", fontWeight: 500,
@@ -1985,7 +2089,7 @@ function AgentScreen({
                 onChipClick={(chip) => handleChip(msg.id, chip)}
                 onMultiToggle={(chip) => handleMultiToggle(msg.id, chip)}
                 onMultiDone={() => handleMultiDone(msg.id)}
-                onActionButton={onReview}
+                onActionButton={onTerminalReview}
                 onUploadVerified={() => handleUploadVerified(msg.id)}
                 onFooterLink={msg.id === "s1" ? handleFooterLink : undefined}
               />
@@ -2072,11 +2176,15 @@ function SummaryScreen({
   setForm,
   onHandoff,
   userType,
+  reviewMode,
+  onBackToChat,
 }: {
   form: FormState;
   setForm: React.Dispatch<React.SetStateAction<FormState>>;
   onHandoff: () => void;
   userType: UserType;
+  reviewMode: "mid_flow" | "terminal";
+  onBackToChat: () => void;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [showB1099Upload, setShowB1099Upload] = useState(false);
@@ -2113,176 +2221,100 @@ function SummaryScreen({
     </span>
   );
 
-  // ── Confidence score ────────────────────────────────────────────────────────
-  let confidenceScore = 100;
-  const scoreRows: Array<{ ok: boolean; text: string }> = [];
+  // ── Status checklist ────────────────────────────────────────────────────────
+  const statusRows: Array<{ ok: boolean; text: string }> = [];
 
   if (userType === "new") {
-    // Maya's score
-    if (form.w2Status === "verified") {
-      scoreRows.push({ ok: true, text: "W-2 verified" });
-    } else {
-      confidenceScore -= 20;
-      scoreRows.push({ ok: false, text: "W-2 not verified" });
-    }
-
-    if (form.filingStatus) {
-      scoreRows.push({ ok: true, text: `Filing status confirmed — ${form.filingStatus}` });
-    } else {
-      confidenceScore -= 15;
-      scoreRows.push({ ok: false, text: "Filing status not confirmed" });
-    }
-
+    // Maya
+    statusRows.push({ ok: true, text: "Identity verified" });
+    statusRows.push({ ok: form.w2Status === "verified", text: "W2 processed" });
+    statusRows.push({ ok: !!form.filingStatus, text: "Filing status confirmed" });
     if (form.cryptoChecked || form.investmentsChecked) {
-      const bLabel = form.cryptoChecked && form.investmentsChecked
-        ? "Crypto/stocks income"
-        : form.cryptoChecked ? "Crypto income" : "Stocks income";
-      if (form.b1099Status === "verified") {
-        scoreRows.push({ ok: true, text: `${bLabel} — 1099-B verified` });
-      } else {
-        confidenceScore -= 10;
-        scoreRows.push({ ok: false, text: `${bLabel} — 1099-B pending` });
-      }
+      const b1099ok = form.b1099Status === "verified";
+      statusRows.push({ ok: b1099ok, text: b1099ok ? "1099-B received" : "Missing 1099-B" });
     }
-
     if (form.freelanceChecked) {
-      if (form.nec1099Status === "verified") {
-        scoreRows.push({ ok: true, text: "Freelance income — 1099-NEC verified" });
-      } else {
-        confidenceScore -= 10;
-        scoreRows.push({ ok: false, text: "Freelance income — 1099-NEC pending" });
-      }
+      const nec1099ok = form.nec1099Status === "verified";
+      statusRows.push({ ok: nec1099ok, text: nec1099ok ? "1099-NEC received" : "Missing 1099-NEC" });
     }
-
     if (form.rentalChecked) {
-      scoreRows.push({ ok: true, text: "Rental income noted — no document required" });
+      statusRows.push({ ok: true, text: "Rental income noted" });
     }
-
     if (form.q3Answered) {
-      const events = [
-        form.boughtHome && "bought a home",
-        form.gotMarried && "got married",
-        form.hadChild && "had a child",
-        form.studentLoan && "paid student loan interest",
-        form.charitableDonations && "made charitable donations",
-      ].filter(Boolean) as string[];
-      const eventsText = events.length > 0 ? events.join(", ") : "None reported";
-      scoreRows.push({ ok: true, text: `Life events noted — ${eventsText}` });
-    } else {
-      confidenceScore -= 5;
-      scoreRows.push({ ok: false, text: "Life events not answered" });
+      statusRows.push({ ok: true, text: "Life events confirmed" });
     }
-
-    const hasConditionalDocs = form.cryptoChecked || form.investmentsChecked || form.freelanceChecked;
-    const allConditionalDocsVerified =
-      (!(form.cryptoChecked || form.investmentsChecked) || form.b1099Status === "verified") &&
-      (!form.freelanceChecked || form.nec1099Status === "verified");
-    if (hasConditionalDocs && allConditionalDocsVerified) {
-      scoreRows.push({ ok: true, text: "No missing documents detected" });
-    }
-
-    if (form.gotMarried) {
-      if (form.inconsistencyResolved) {
-        scoreRows.push({ ok: true, text: "Filing status reviewed" });
-      } else {
-        confidenceScore -= 15;
-        scoreRows.push({ ok: false, text: "Filing status inconsistency unresolved" });
-      }
+    if (form.gotMarried && !form.inconsistencyResolved) {
+      statusRows.push({ ok: false, text: "Filing status needs review — you noted you got married but selected Single" });
     }
   } else {
-    // James's score — returning user
-    scoreRows.push({ ok: true, text: "2024 return on file" });
-    scoreRows.push({ ok: true, text: "Prior year profile loaded" });
-
-    if (form.w2Status === "verified") {
-      scoreRows.push({ ok: true, text: "2025 W-2 verified" });
-    } else {
-      confidenceScore -= 20;
-      scoreRows.push({ ok: false, text: "2025 W-2 not verified" });
-    }
-
-    const filingConfirmed = !!form.filingStatus && !form.filingStatusPending;
-    if (filingConfirmed) {
-      scoreRows.push({ ok: true, text: `Filing status confirmed — ${form.filingStatus}` });
-    } else {
-      confidenceScore -= 15;
-      scoreRows.push({ ok: false, text: "Filing status not confirmed" });
-    }
-
+    // James
+    statusRows.push({ ok: true, text: "Prior year profile loaded" });
+    statusRows.push({ ok: true, text: "2024 return on file" });
+    statusRows.push({ ok: form.w2Status === "verified", text: "2025 W2 processed" });
+    statusRows.push({ ok: !!form.filingStatus && !form.filingStatusPending, text: "Filing status confirmed" });
     if (form.cryptoChecked || form.investmentsChecked) {
-      const bLabel = form.cryptoChecked && form.investmentsChecked
-        ? "Crypto/stocks income"
-        : form.cryptoChecked ? "Crypto income" : "Stocks income";
-      if (form.b1099Status === "verified") {
-        scoreRows.push({ ok: true, text: `${bLabel} — 1099-B verified` });
-      } else {
-        confidenceScore -= 10;
-        scoreRows.push({ ok: false, text: `${bLabel} — 1099-B pending` });
-      }
+      const b1099ok = form.b1099Status === "verified";
+      statusRows.push({ ok: b1099ok, text: b1099ok ? "1099-B received" : "Missing 1099-B" });
     }
-
     if (form.freelanceChecked) {
-      if (form.nec1099Status === "verified") {
-        scoreRows.push({ ok: true, text: "Freelance income — 1099-NEC verified" });
-      } else {
-        confidenceScore -= 10;
-        scoreRows.push({ ok: false, text: "Freelance income — 1099-NEC pending" });
-      }
+      const nec1099ok = form.nec1099Status === "verified";
+      statusRows.push({ ok: nec1099ok, text: nec1099ok ? "1099-NEC received" : "Missing 1099-NEC" });
     }
-
     if (form.rentalChecked) {
-      scoreRows.push({ ok: true, text: "Rental income noted — no document required" });
+      statusRows.push({ ok: true, text: "Rental income noted" });
     }
-
-    const lifeEventsList = [
+    const returningLifeEvents = [
       form.boughtHome && "bought a home",
       form.gotMarried && "got married",
       form.hadChild && "had a child",
     ].filter(Boolean) as string[];
-    if (lifeEventsList.length > 0) {
-      scoreRows.push({ ok: true, text: `Life event noted — ${lifeEventsList.join(", ")}` });
+    if (returningLifeEvents.length > 0) {
+      statusRows.push({ ok: true, text: `Life event noted — ${returningLifeEvents.join(", ")}` });
     }
-
-    if (form.gotMarried) {
-      if (form.inconsistencyResolved) {
-        scoreRows.push({ ok: true, text: "Filing status reviewed" });
-      } else {
-        confidenceScore -= 15;
-        scoreRows.push({ ok: false, text: "Filing status inconsistency unresolved" });
-      }
+    if (form.gotMarried && !form.inconsistencyResolved) {
+      statusRows.push({ ok: false, text: "Filing status needs review — you noted you got married but selected Single" });
     }
   }
 
-  confidenceScore = Math.max(0, confidenceScore);
-  // ── End confidence score ───────────────────────────────────────────────────
+  const allGreen = statusRows.every((r) => r.ok);
+  // ── End status checklist ──────────────────────────────────────────────────
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", background: "#FAFAF8", fontFamily: "Inter, sans-serif" }}>
       <TopBar activeStep={4} userName={form.firstName || "You"} />
       <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", padding: "48px 24px" }}>
         <div style={{ width: "100%", maxWidth: 680 }}>
+          {reviewMode === "mid_flow" && (
+            <button
+              onClick={onBackToChat}
+              style={{
+                display: "flex", alignItems: "center", gap: 6, background: "none", border: "none",
+                color: "#5C7A6A", fontSize: 14, fontWeight: 500, fontFamily: "Inter, sans-serif",
+                cursor: "pointer", padding: 0, marginBottom: 24,
+              }}
+            >
+              ← Back to chat
+            </button>
+          )}
           <h1 style={{ fontSize: 28, fontWeight: 600, color: "#1A1A1A", marginBottom: 8 }}>Here's what Sage collected.</h1>
           <p style={{ fontSize: 15, color: "#6B6B6B", marginBottom: 24 }}>
             Review before we hand off to the Tax Prep Agent. You can edit anything here.
           </p>
 
-          {/* Confidence score card */}
-          <div style={{ background: "#FFFFFF", border: "1px solid #E8E8E4", borderRadius: 12, padding: 24, marginBottom: 24 }}>
-            <div style={{ fontSize: 11, fontWeight: 500, color: "#666666", textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: "Inter, sans-serif", marginBottom: 6 }}>
-              Tax Profile Confidence
+          {/* Status checklist card */}
+          <div style={{ background: allGreen ? "#F0FDF4" : "#FFFFFF", border: "1px solid #E8E8E4", borderRadius: 12, padding: 24, marginBottom: 24 }}>
+            <div style={{ fontSize: 18, fontWeight: 600, color: "#1A1A1A", fontFamily: "Inter, sans-serif", marginBottom: 16 }}>
+              Ready to proceed?
             </div>
-            <div style={{ fontSize: 48, fontWeight: 600, color: "#1A1A1A", lineHeight: 1, marginBottom: 20, fontFamily: "Inter, sans-serif" }}>
-              {confidenceScore}%
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {scoreRows.map((row, i) => (
-                <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 14, fontFamily: "Inter, sans-serif", color: "#1A1A1A" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {statusRows.map((row, i) => (
+                <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, height: 32, fontSize: 14, fontFamily: "Inter, sans-serif", color: row.ok ? "#1A1A1A" : "#D97706" }}>
                   {row.ok ? (
-                    <svg width="14" height="12" viewBox="0 0 14 12" fill="none" style={{ flexShrink: 0, marginTop: 2 }}>
+                    <svg width="14" height="12" viewBox="0 0 14 12" fill="none" style={{ flexShrink: 0 }}>
                       <path d="M1.5 6L5.5 10L12.5 1.5" stroke="#4A7C59" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
                     </svg>
                   ) : (
-                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" style={{ flexShrink: 0, marginTop: 1 }}>
+                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" style={{ flexShrink: 0 }}>
                       <path d="M7 2L12.5 11.5H1.5L7 2Z" stroke="#D97706" strokeWidth="1.5" strokeLinejoin="round" fill="none" />
                       <path d="M7 6V8.5" stroke="#D97706" strokeWidth="1.4" strokeLinecap="round" />
                       <circle cx="7" cy="10" r="0.6" fill="#D97706" />
@@ -2640,6 +2672,11 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>("signup");
   const [userType, setUserType] = useState<UserType>("new");
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [reviewMode, setReviewMode] = useState<"mid_flow" | "terminal">("terminal");
+
+  const handleMidFlowReview = () => { setReviewMode("mid_flow"); setScreen("summary"); };
+  const handleTerminalReview = () => { setReviewMode("terminal"); setScreen("summary"); };
+  const handleBackToChat = () => setScreen("agent");
 
   return (
     <div style={{ fontFamily: "Inter, sans-serif" }}>
@@ -2649,14 +2686,17 @@ export default function App() {
       {screen === "login" && (
         <AuthScreen mode="login" onSwitch={() => setScreen("signup")} onSubmit={() => { setForm(JAMES_PRIOR); setUserType("returning"); setScreen("agent"); }} />
       )}
-      {screen === "agent" && (
-        <AgentScreen userType={userType} form={form} setForm={setForm} onReview={() => setScreen("summary")} />
+      {/* AgentScreen stays mounted during mid-flow summary review to preserve chat state */}
+      {(screen === "agent" || screen === "summary") && (
+        <div style={{ display: screen === "agent" ? undefined : "none" }}>
+          <AgentScreen userType={userType} form={form} setForm={setForm} onMidFlowReview={handleMidFlowReview} onTerminalReview={handleTerminalReview} />
+        </div>
       )}
       {screen === "summary" && (
-        <SummaryScreen form={form} setForm={setForm} onHandoff={() => setScreen("handoff")} userType={userType} />
+        <SummaryScreen form={form} setForm={setForm} onHandoff={() => setScreen("handoff")} userType={userType} reviewMode={reviewMode} onBackToChat={handleBackToChat} />
       )}
       {screen === "handoff" && (
-        <HandoffScreen onViewProfile={() => setScreen("summary")} />
+        <HandoffScreen onViewProfile={() => { setReviewMode("terminal"); setScreen("summary"); }} />
       )}
     </div>
   );
